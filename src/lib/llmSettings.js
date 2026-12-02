@@ -112,7 +112,7 @@ export function getLlmSettings() {
     base,
     model,
     key,
-    enabled: true, // Otomatis aktif langsung menggunakan model gratis
+    enabled: Boolean(base && model && (isOllama || key)), // Cloud wajib punya key di browser; jika kosong pakai proxy /api/classify
     isOllama,
   };
 }

@@ -29,7 +29,11 @@ Jangan tambahkan penjelasan di luar JSON. Jangan diagnosis pasti. Sarankan rujuk
 
 function parseJsonLoose(s) {
   if (!s) return null;
-  const cleaned = String(s).replace(/```json/gi, '').replace(/```/g, '').trim();
+  const cleaned = String(s)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
   try { return JSON.parse(cleaned); } catch (_) {}
   const m = cleaned.match(/\{[\s\S]*\}/);
   if (m) { try { return JSON.parse(m[0]); } catch (_) {} }
@@ -117,7 +121,7 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         model: cfg.model,
         temperature: 0.2,
-        max_tokens: 300,
+        max_tokens: 800,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: `Deskripsi keluhan siswa: ${keluhan}` },

@@ -137,7 +137,11 @@ Jangan tambahkan penjelasan di luar JSON. Jangan diagnosis pasti. Sarankan rujuk
 
 function parseJsonLoose(s) {
   if (!s) return null;
-  const cleaned = String(s).replace(/```json/gi, '').replace(/```/g, '').trim();
+  const cleaned = String(s)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
   try { return JSON.parse(cleaned); } catch (_) {}
   const m = cleaned.match(/\{[\s\S]*\}/);
   if (m) { try { return JSON.parse(m[0]); } catch (_) {} }
@@ -186,7 +190,7 @@ export function llmConfig() {
   const base = (process.env.REACT_APP_LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/+$/, '');
   const model = process.env.REACT_APP_LLM_MODEL || 'qwen/qwen3.8-27b';
   const isOllama = base.includes('localhost') || base.includes('127.0.0.1') || base.includes('ollama');
-  return { key, base, model, isOllama, enabled: Boolean(base && model), source: 'env' };
+  return { key, base, model, isOllama, enabled: Boolean(base && model && (isOllama || key)), source: 'env' };
 }
 
 export async function classifyLLM(text, cfg) {
@@ -300,7 +304,14 @@ async function classifyViaProxy(text) {
   if (!ct.includes('json')) return null;
 
   if (res.status === 503) return null; // proxy ada tapi key server belum di-set
-  if (!res.ok) throw new Error(`proxy ${res.status}`);
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const errJson = await res.json();
+      detail = errJson.detail || errJson.message || errJson.error || '';
+    } catch (_) {}
+    throw new Error(`proxy ${res.status}${detail ? ` — ${detail}` : ''}`);
+  }
 
   let data = null;
   try { data = await res.json(); } catch (_) { return null; }
@@ -311,6 +322,9 @@ async function classifyViaProxy(text) {
 // Terjemahkan pesan error teknis ke kalimat yang mudah dipahami
 function friendlyError(e) {
   const msg = e.message || '';
+  if (msg.includes('401') || msg.includes('expired_api_key') || msg.includes('Invalid API Key')) {
+    return 'API key Groq kedaluwarsa/dicabut. Perbarui LLM_API_KEY di Vercel dengan key baru.';
+  }
   if (msg.includes('404') || msg.includes('not found')) {
     return 'Model belum siap di Ollama. Pastikan model llama3.1 sudah di-pull.';
   }
@@ -323,7 +337,7 @@ function friendlyError(e) {
   return msg;
 }
 
-// Gabungan: pengaturan pengguna -> proxy server -> aturan lokal.
+// Gabungan: proxy server (saat online) -> pengaturan lokal -> aturan lokal.
 export async function classify(text) {
   const local = classifyLocal(text);
   const cfg = llmConfig();
@@ -337,17 +351,21 @@ export async function classify(text) {
     return catatan ? Object.assign({}, result, { catatan }) : result;
   };
 
-  // Jika website diakses online (bukan localhost) dan provider browser masih localhost,
-  // langsung gunakan proxy serverless (Cloud) agar tidak terhalang mixed-content browser
+  // Saat diakses online (bukan localhost), utamakan proxy serverless (/api/classify)
+  // agar API key aman di server dan tidak pernah terekspos ke bundle browser.
   const isOnline = typeof window !== 'undefined' &&
     window.location.hostname !== 'localhost' &&
     window.location.hostname !== '127.0.0.1';
 
-  if (isOnline && (cfg.isOllama || (cfg.base && cfg.base.includes('localhost')))) {
+  if (isOnline) {
     try {
       const proxied = await classifyViaProxy(text);
       if (proxied) return guard(proxied);
-    } catch (_) { /* lanjut coba direct atau aturan lokal */ }
+    } catch (e) {
+      return Object.assign({}, local, {
+        catatan: `⚠️ ${friendlyError(e)}`,
+      });
+    }
   }
 
   if (cfg.enabled) {
